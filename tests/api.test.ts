@@ -647,6 +647,224 @@ describe('EventHive API End-to-End Spec Verification', () => {
         data: null,
       });
     });
+
+    it('validates event date strings and rejects invalid or numeric-only dates', async () => {
+      const organizer = await signupAndLogin({
+        name: 'Date Tester',
+        email: 'dates@eventhive.com',
+        password: 'password123',
+        role: 'organizer',
+      });
+
+      const basePayload = {
+        title: 'Date Validation Event',
+        description: 'Testing ISO date validation',
+        category: 'tech',
+        location: 'Dhaka',
+        total_seats: 25,
+        price: 500,
+      };
+
+      const invalidDates = [
+        '2026',
+        '1',
+        '1234567890',
+        'not-a-date',
+        '',
+        '2026-02-30T10:00:00.000Z',
+        '2026-13-01',
+        '2026-12-10T25:00:00Z',
+      ];
+
+      for (const badDate of invalidDates) {
+        const res = await request(app)
+          .post('/api/v1/events')
+          .set('Authorization', `Bearer ${organizer.token}`)
+          .send({ ...basePayload, date: badDate });
+        expect(res.status).toBe(400);
+        expect(res.body.success).toBe(false);
+        expect(res.body.message).toBe('Validation Error');
+      }
+
+      const validDates = [
+        '2026-12-10T10:00:00.000Z',
+        '2026-12-10T10:00:00+06:00',
+        '2026-12-10',
+      ];
+
+      let createdEventId = 0;
+      for (const goodDate of validDates) {
+        const res = await request(app)
+          .post('/api/v1/events')
+          .set('Authorization', `Bearer ${organizer.token}`)
+          .send({ ...basePayload, date: goodDate });
+        expect(res.status).toBe(201);
+        createdEventId = res.body.data.id;
+      }
+
+      const invalidPatchDate = await request(app)
+        .patch(`/api/v1/events/${createdEventId}`)
+        .set('Authorization', `Bearer ${organizer.token}`)
+        .send({ date: '2026' });
+      expect(invalidPatchDate.status).toBe(400);
+      expect(invalidPatchDate.body.message).toBe('Validation Error');
+
+      const validPatchDate = await request(app)
+        .patch(`/api/v1/events/${createdEventId}`)
+        .set('Authorization', `Bearer ${organizer.token}`)
+        .send({ date: '2026-12-20T14:30:00.000Z' });
+      expect(validPatchDate.status).toBe(200);
+    });
+
+    it('enforces 404 -> 403 -> 400 validation ordering on PATCH /api/v1/events/:id', async () => {
+      const owner = await signupAndLogin({
+        name: 'Owner Organizer',
+        email: 'owner.patch@eventhive.com',
+        password: 'password123',
+        role: 'organizer',
+      });
+      const otherOrganizer = await signupAndLogin({
+        name: 'Other Organizer',
+        email: 'other.patch@eventhive.com',
+        password: 'password123',
+        role: 'organizer',
+      });
+      const attendee = await signupAndLogin({
+        name: 'Attendee User',
+        email: 'attendee.patch@eventhive.com',
+        password: 'password123',
+        role: 'attendee',
+      });
+
+      const created = await request(app)
+        .post('/api/v1/events')
+        .set('Authorization', `Bearer ${owner.token}`)
+        .send({
+          title: 'Original Title',
+          description: 'Original Description',
+          category: 'tech',
+          date: futureDate,
+          location: 'Dhaka',
+          total_seats: 40,
+          price: 1000,
+        });
+      const eventId = created.body.data.id;
+
+      // a. Non-existent event ID + empty body -> 404
+      const missingEmpty = await request(app)
+        .patch('/api/v1/events/99999')
+        .set('Authorization', `Bearer ${owner.token}`)
+        .send({});
+      expect(missingEmpty.status).toBe(404);
+
+      // b. Non-existent event ID + invalid body -> 404
+      const missingInvalid = await request(app)
+        .patch('/api/v1/events/99999')
+        .set('Authorization', `Bearer ${attendee.token}`)
+        .send({ total_seats: -10, date: '2026' });
+      expect(missingInvalid.status).toBe(404);
+
+      // c. Existing event owned by another organizer -> 403 (even with invalid/empty body)
+      const otherOrgForbidden = await request(app)
+        .patch(`/api/v1/events/${eventId}`)
+        .set('Authorization', `Bearer ${otherOrganizer.token}`)
+        .send({ total_seats: -5 });
+      expect(otherOrgForbidden.status).toBe(403);
+
+      const attendeeForbidden = await request(app)
+        .patch(`/api/v1/events/${eventId}`)
+        .set('Authorization', `Bearer ${attendee.token}`)
+        .send({});
+      expect(attendeeForbidden.status).toBe(403);
+
+      // d. Existing event owned by current organizer + empty body -> 400
+      const ownerEmpty = await request(app)
+        .patch(`/api/v1/events/${eventId}`)
+        .set('Authorization', `Bearer ${owner.token}`)
+        .send({});
+      expect(ownerEmpty.status).toBe(400);
+      expect(ownerEmpty.body.message).toBe('Validation Error');
+
+      // e. Existing event owned by current organizer + valid partial body -> 200
+      const ownerValid = await request(app)
+        .patch(`/api/v1/events/${eventId}`)
+        .set('Authorization', `Bearer ${owner.token}`)
+        .send({ title: 'Updated Title Only' });
+      expect(ownerValid.status).toBe(200);
+      expect(ownerValid.body.data.title).toBe('Updated Title Only');
+      expect(ownerValid.body.data.description).toBe('Original Description');
+      expect(ownerValid.body.data.total_seats).toBe(40);
+      expect(ownerValid.body.data.available_seats).toBe(40);
+    });
+
+    it('handles normal search queries and rejects repeated search parameters', async () => {
+      const organizer = await signupAndLogin({
+        name: 'Search Organizer',
+        email: 'search.org@eventhive.com',
+        password: 'password123',
+        role: 'organizer',
+      });
+
+      await request(app)
+        .post('/api/v1/events')
+        .set('Authorization', `Bearer ${organizer.token}`)
+        .send({
+          title: 'Global Tech Conference',
+          description: 'Annual conference for builders',
+          category: 'tech',
+          date: futureDate,
+          location: 'Dhaka',
+          total_seats: 50,
+          price: 1000,
+        });
+
+      await request(app)
+        .post('/api/v1/events')
+        .set('Authorization', `Bearer ${organizer.token}`)
+        .send({
+          title: 'Acoustic Meetup',
+          description: 'Evening music jam',
+          category: 'music',
+          date: futureDate,
+          location: 'Sylhet',
+          total_seats: 30,
+          price: 400,
+        });
+
+      // GET /api/v1/events
+      const noSearch = await request(app).get('/api/v1/events');
+      expect(noSearch.status).toBe(200);
+      expect(noSearch.body.data).toHaveLength(2);
+
+      // GET /api/v1/events?search=conference
+      const singleSearch = await request(app).get(
+        '/api/v1/events?search=conference'
+      );
+      expect(singleSearch.status).toBe(200);
+      expect(singleSearch.body.data).toHaveLength(1);
+      expect(singleSearch.body.data[0].title).toBe('Global Tech Conference');
+
+      // GET /api/v1/events?search=
+      const emptySearchParam = await request(app).get('/api/v1/events?search=');
+      expect(emptySearchParam.status).toBe(200);
+      expect(emptySearchParam.body.data).toHaveLength(2);
+
+      // GET /api/v1/events?search=a&search=b -> 400
+      const repeatedSearch = await request(app).get(
+        '/api/v1/events?search=a&search=b'
+      );
+      expect(repeatedSearch.status).toBe(400);
+      expect(repeatedSearch.body).toEqual({
+        success: false,
+        message: 'Validation Error',
+        errors: [
+          {
+            field: 'search',
+            message: 'search query parameter must be a single string value',
+          },
+        ],
+      });
+    });
   });
 
   describe('Bookings Module', () => {
@@ -783,6 +1001,160 @@ describe('EventHive API End-to-End Spec Verification', () => {
         .patch(`/api/v1/bookings/${bookingId}/cancel`)
         .set('Authorization', `Bearer ${attendee.token}`);
       expect(doubleCancel.status).toBe(409);
+    });
+
+    it('rejects invalid IDs, price precision edges, and preserves past booking prices on event price update', async () => {
+      const organizer = await signupAndLogin({
+        name: 'Price Organizer',
+        email: 'price.org@eventhive.com',
+        password: 'password123',
+        role: 'organizer',
+      });
+      const attendee = await signupAndLogin({
+        name: 'Price Attendee',
+        email: 'price.att@eventhive.com',
+        password: 'password123',
+        role: 'attendee',
+      });
+
+      const deterministicFutureDate = '2099-01-01T10:00:00.000Z';
+      const deterministicPastDate = '2000-01-01T10:00:00.000Z';
+
+      // Case 7a: POST /api/v1/events with price 19.999 -> 400
+      const badPrecision = await request(app)
+        .post('/api/v1/events')
+        .set('Authorization', `Bearer ${organizer.token}`)
+        .send({
+          title: 'Invalid Price Event',
+          description: 'Too many decimals',
+          category: 'tech',
+          date: deterministicFutureDate,
+          location: 'Dhaka',
+          total_seats: 20,
+          price: 19.999,
+        });
+      expect(badPrecision.status).toBe(400);
+      expect(badPrecision.body.message).toBe('Validation Error');
+
+      // Case 7b: POST /api/v1/events with price 0 -> 201
+      const freeEvent = await request(app)
+        .post('/api/v1/events')
+        .set('Authorization', `Bearer ${organizer.token}`)
+        .send({
+          title: 'Free Community Meetup',
+          description: 'Open access event',
+          category: 'community',
+          date: deterministicFutureDate,
+          location: 'Dhaka',
+          total_seats: 30,
+          price: 0,
+        });
+      expect(freeEvent.status).toBe(201);
+      expect(freeEvent.body.data.price).toBe('0.00');
+
+      // Case 5: Invalid IDs on PATCH /events/:id, DELETE /events/:id, PATCH /bookings/:id/cancel -> 400
+      const invalidPatchEvent = await request(app)
+        .patch('/api/v1/events/not-a-number')
+        .set('Authorization', `Bearer ${organizer.token}`)
+        .send({ title: 'Updated' });
+      expect(invalidPatchEvent.status).toBe(400);
+
+      const invalidDeleteEvent = await request(app)
+        .delete('/api/v1/events/0')
+        .set('Authorization', `Bearer ${organizer.token}`);
+      expect(invalidDeleteEvent.status).toBe(400);
+
+      const invalidCancelBooking = await request(app)
+        .patch('/api/v1/bookings/-5/cancel')
+        .set('Authorization', `Bearer ${attendee.token}`);
+      expect(invalidCancelBooking.status).toBe(400);
+
+      // Case 3: GET /api/v1/bookings when user has no bookings -> 200 with data: []
+      const emptyBookings = await request(app)
+        .get('/api/v1/bookings')
+        .set('Authorization', `Bearer ${attendee.token}`);
+      expect(emptyBookings.status).toBe(200);
+      expect(emptyBookings.body).toEqual({
+        success: true,
+        message: 'Bookings retrieved successfully',
+        data: [],
+      });
+
+      // Case 1: POST /api/v1/bookings with non-existent event_id -> 404
+      const missingEventBooking = await request(app)
+        .post('/api/v1/bookings')
+        .set('Authorization', `Bearer ${attendee.token}`)
+        .send({ event_id: 99999, tickets_booked: 1 });
+      expect(missingEventBooking.status).toBe(404);
+
+      // Case 6: POST /api/v1/bookings with tickets_booked: 0 -> 400
+      const zeroTicketsBooking = await request(app)
+        .post('/api/v1/bookings')
+        .set('Authorization', `Bearer ${attendee.token}`)
+        .send({ event_id: freeEvent.body.data.id, tickets_booked: 0 });
+      expect(zeroTicketsBooking.status).toBe(400);
+      expect(zeroTicketsBooking.body.message).toBe('Validation Error');
+
+      // Case 4: PATCH /api/v1/events/:id price update preserves old booking total_price and applies new price to future bookings
+      const paidEvent = await request(app)
+        .post('/api/v1/events')
+        .set('Authorization', `Bearer ${organizer.token}`)
+        .send({
+          title: 'Paid Workshop',
+          description: 'Pricing test',
+          category: 'tech',
+          date: deterministicFutureDate,
+          location: 'Dhaka',
+          total_seats: 20,
+          price: 100,
+        });
+      const paidEventId = paidEvent.body.data.id;
+
+      const firstBooking = await request(app)
+        .post('/api/v1/bookings')
+        .set('Authorization', `Bearer ${attendee.token}`)
+        .send({ event_id: paidEventId, tickets_booked: 2 });
+      expect(firstBooking.status).toBe(201);
+      expect(firstBooking.body.data.total_price).toBe('200.00');
+
+      const priceUpdate = await request(app)
+        .patch(`/api/v1/events/${paidEventId}`)
+        .set('Authorization', `Bearer ${organizer.token}`)
+        .send({ price: 250.5 });
+      expect(priceUpdate.status).toBe(200);
+      expect(priceUpdate.body.data.price).toBe('250.50');
+
+      const secondBooking = await request(app)
+        .post('/api/v1/bookings')
+        .set('Authorization', `Bearer ${attendee.token}`)
+        .send({ event_id: paidEventId, tickets_booked: 2 });
+      expect(secondBooking.status).toBe(201);
+      expect(secondBooking.body.data.total_price).toBe('501.00');
+
+      const bookingHistory = await request(app)
+        .get('/api/v1/bookings')
+        .set('Authorization', `Bearer ${attendee.token}`);
+      expect(bookingHistory.status).toBe(200);
+      const firstFromList = bookingHistory.body.data.find(
+        (b: { id: number }) => b.id === firstBooking.body.data.id
+      );
+      const secondFromList = bookingHistory.body.data.find(
+        (b: { id: number }) => b.id === secondBooking.body.data.id
+      );
+      expect(firstFromList.total_price).toBe('200.00');
+      expect(secondFromList.total_price).toBe('501.00');
+
+      // Case 2: PATCH /api/v1/bookings/:id/cancel for an event whose date has passed -> 400
+      const moveEventToPast = await request(app)
+        .patch(`/api/v1/events/${paidEventId}`)
+        .set('Authorization', `Bearer ${organizer.token}`)
+        .send({ date: deterministicPastDate });
+      expect(moveEventToPast.status).toBe(200);
+
+      const cancelPastEventBooking = await request(app)
+        .patch(`/api/v1/bookings/${firstBooking.body.data.id}/cancel`)
+        .set('Authorization', `Bearer ${attendee.token}`);
+      expect(cancelPastEventBooking.status).toBe(400);
     });
   });
 });

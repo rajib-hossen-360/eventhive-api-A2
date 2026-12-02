@@ -1,9 +1,54 @@
 import { z } from 'zod';
 
+const ISO_DATE_PATTERN =
+  /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,6})?)?(?:Z|([+-])(\d{2}):?(\d{2}))?)?$/;
+
+const isValidIsoDateString = (value: string): boolean => {
+  const match = ISO_DATE_PATTERN.exec(value);
+  if (!match) {
+    return false;
+  }
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+
+  const calendarCheck = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendarCheck.getUTCFullYear() !== year ||
+    calendarCheck.getUTCMonth() !== month - 1 ||
+    calendarCheck.getUTCDate() !== day
+  ) {
+    return false;
+  }
+
+  if (match[4] !== undefined) {
+    const hour = Number(match[4]);
+    const minute = Number(match[5]);
+    const second = match[6] !== undefined ? Number(match[6]) : 0;
+    if (hour > 23 || minute > 59 || second > 59) {
+      return false;
+    }
+  }
+
+  if (match[8] !== undefined) {
+    const tzHour = Number(match[8]);
+    const tzMinute = Number(match[9]);
+    if (tzHour > 23 || tzMinute > 59) {
+      return false;
+    }
+  }
+
+  return !Number.isNaN(Date.parse(value));
+};
+
 const isoDateString = z
   .string()
   .trim()
-  .refine((val) => !Number.isNaN(Date.parse(val)), 'Valid date string is required');
+  .refine(
+    isValidIsoDateString,
+    'Valid ISO-8601 date string is required (e.g. 2026-12-10T10:00:00.000Z)'
+  );
 
 const priceSchema = z
   .number({ invalid_type_error: 'Price must be a number' })
@@ -45,7 +90,12 @@ export const updateEventSchema = z
   });
 
 export const listEventsQuerySchema = z.object({
-  search: z.string().optional(),
+  search: z
+    .string({
+      invalid_type_error:
+        'search query parameter must be a single string value',
+    })
+    .optional(),
 });
 
 export type CreateEventInput = z.infer<typeof createEventSchema>;

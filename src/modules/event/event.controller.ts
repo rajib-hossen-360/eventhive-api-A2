@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import { sendSuccess } from '../../utils/response';
 import { parseIdParam } from '../../utils/validation';
 import * as eventService from './event.service';
-import { CreateEventInput, UpdateEventInput } from './event.validation';
+import { CreateEventInput } from './event.validation';
 
 export const createEvent = async (
   req: Request,
@@ -41,7 +41,7 @@ export const updateEvent = async (
   const eventId = parseIdParam(req.params.id);
   const updatedEvent = await eventService.updateEvent(
     eventId,
-    req.body as UpdateEventInput,
+    req.body ?? {},
     req.user!
   );
   return sendSuccess(res, 200, 'Event updated successfully', updatedEvent);

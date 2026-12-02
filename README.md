@@ -382,7 +382,7 @@ All unhandled and operational errors are routed to `errorMiddleware` (`src/middl
 #### 4. Get All Events (With Optional Search)
 - **Method & Path:** `GET /api/v1/events` (or `GET /api/v1/events?search=TypeScript`)
 - **Access:** Public
-- **Query Parameters:** `search` (optional, case-insensitive `ILIKE` partial match on `title` or `description`; when omitted, returns all events ordered by `created_at DESC, id DESC`)
+- **Query Parameters:** `search` (optional, single string value; case-insensitive `ILIKE` partial match on `title` or `description`; when omitted or empty, returns all events ordered by `created_at DESC, id DESC`; repeated `search` parameters such as `?search=a&search=b` return `400 Validation Error`)
 - **Success Response (`200 OK`):**
   ```json
   {

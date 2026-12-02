@@ -37,13 +37,26 @@ export const withTransaction = async <T>(
   callback: (client: PoolClient) => Promise<T>
 ): Promise<T> => {
   const client = await pool.connect();
+  let transactionStarted = false;
   try {
     await client.query('BEGIN');
+    transactionStarted = true;
     const result = await callback(client);
     await client.query('COMMIT');
     return result;
   } catch (error) {
-    await client.query('ROLLBACK');
+    if (transactionStarted) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackError) {
+        if (process.env.NODE_ENV !== 'test') {
+          console.error(
+            'Failed to rollback PostgreSQL transaction:',
+            rollbackError instanceof Error ? rollbackError.message : 'Unknown error'
+          );
+        }
+      }
+    }
     throw error;
   } finally {
     client.release();

@@ -6,7 +6,6 @@ import * as eventController from './event.controller';
 import {
   createEventSchema,
   listEventsQuerySchema,
-  updateEventSchema,
 } from './event.validation';
 
 const eventRouter = Router();
@@ -34,7 +33,7 @@ eventRouter.get(
 eventRouter.patch(
   '/:id',
   authenticate,
-  validate({ params: idParamSchema, body: updateEventSchema }),
+  validate({ params: idParamSchema }),
   eventController.updateEvent
 );
 

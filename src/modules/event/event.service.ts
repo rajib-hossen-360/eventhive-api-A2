@@ -13,7 +13,7 @@ import {
   insertEvent,
   updateEventById,
 } from './event.repository';
-import { CreateEventInput, UpdateEventInput } from './event.validation';
+import { CreateEventInput, updateEventSchema } from './event.validation';
 
 export const createEvent = async (
   input: CreateEventInput,
@@ -41,7 +41,7 @@ export const getEventById = async (
 
 export const updateEvent = async (
   eventId: number,
-  input: UpdateEventInput,
+  rawBody: unknown,
   user: JwtUserPayload
 ): Promise<EventRecord> => {
   return withTransaction(async (client) => {
@@ -56,6 +56,8 @@ export const updateEvent = async (
         'Forbidden: You are not authorized to update this event'
       );
     }
+
+    const input = updateEventSchema.parse(rawBody ?? {});
 
     const fieldsToUpdate: Record<string, unknown> = {};
 
