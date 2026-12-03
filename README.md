@@ -8,7 +8,7 @@ A modular, layered REST API built with **Node.js**, **TypeScript (strict mode)**
 
 - **Live Deployment:** https://eventhive-api-kp4c.onrender.com
 - **GitHub Repository:** https://github.com/rajib-hossen-360/eventhive-api-A2
-- **Technical Interview Video:** `TODO: Add public Google Drive or Unlisted YouTube link before final submission`
+- **Technical Interview Video:** [Video 1](https://drive.google.com/file/d/1HGXTzZadM3FFBQVi7bgThfcyty6sOfzz/view?usp=sharing) | [Video 2](https://drive.google.com/file/d/1sVgDk--quUUK9w49voKm6roSu4_YiWMa/view?usp=sharing)
 
 ---
 
